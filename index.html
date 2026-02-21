@@ -1,0 +1,453 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Hafland Premium</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
+    <style>
+        :root { --bg: #ffffff; --text: #000000; --border: #f0f0f0; --glass: rgba(255, 255, 255, 0.98); }
+        body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; margin: 0; padding: 0; overflow: hidden; height: 100vh; user-select: none; -webkit-tap-highlight-color: transparent; }
+        
+        .glass-nav {
+            background: var(--glass); backdrop-filter: blur(20px); -webkit-backdrop-filter: blur(20px); border-top: 1px solid var(--border);
+            z-index: 999; position: fixed; bottom: 0; left: 0; right: 0;
+            height: calc(85px + env(safe-area-inset-bottom)); display: flex; justify-content: space-around; align-items: flex-start;
+            padding-top: 15px; padding-bottom: env(safe-area-inset-bottom); pointer-events: auto;
+        }
+
+        .content-scroll { height: calc(100vh - 170px); overflow-y: auto; position: relative; z-index: 10; padding-bottom: 140px; }
+        .content-scroll::-webkit-scrollbar { display: none; }
+        
+        .btn-black { background: #000; color: #fff; transition: all 0.2s ease; }
+        .btn-black:active { transform: scale(0.96); }
+        
+        input { outline: none; user-select: text !important; color: #000; background: transparent; }
+        .msg-me { background: #000; color: #fff; border-radius: 20px 20px 4px 20px; }
+        .msg-them { background: #f3f4f6; color: #000; border-radius: 20px 20px 20px 4px; }
+        .msg-deleted { opacity: 0.5; text-decoration: line-through; border: 1px dashed #ef4444 !important; }
+        
+        .nft-preview { width: 100%; aspect-ratio: 1; object-fit: cover; border-radius: 12px; }
+        .status-video { width: 100%; border-radius: 20px; background: #000; margin-bottom: 20px; }
+
+        .modal-overlay { position: fixed; inset: 0; background: rgba(0,0,0,0.5); z-index: 10000; display: flex; align-items: flex-end; justify-content: center; }
+        .modal-content { background: white; width: 100%; max-width: 500px; border-radius: 32px 32px 0 0; padding: 32px; max-height: 80vh; overflow-y: auto; }
+
+        /* Call UI */
+        #call-screen { position: fixed; inset: 0; background: #000; z-index: 20000; display: flex; flex-col; align-items: center; justify-content: center; color: white; }
+        #remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+        #local-video { position: absolute; top: 40px; right: 20px; width: 100px; height: 150px; border-radius: 12px; object-fit: cover; border: 2px solid white; }
+    </style>
+</head>
+<body>
+    <div id="app" class="h-full flex flex-col relative bg-white">
+        <div class="h-full flex items-center justify-center">
+            <div class="w-10 h-10 border-4 border-gray-100 border-t-black rounded-full animate-spin"></div>
+        </div>
+    </div>
+
+    <!-- Call Screen -->
+    <div id="call-screen" class="hidden">
+        <video id="remote-video" autoplay playsinline></video>
+        <video id="local-video" autoplay playsinline muted></video>
+        <div class="absolute bottom-20 flex gap-8 z-50">
+            <button onclick="endCall()" class="w-20 h-20 bg-red-500 rounded-full flex items-center justify-center shadow-2xl"><i data-lucide="phone-off" color="white" size="32"></i></button>
+        </div>
+        <div id="call-info" class="absolute top-1/2 -translate-y-1/2 text-center">
+            <h2 id="call-user-name" class="text-3xl font-black uppercase italic mb-2">Звонок...</h2>
+            <p id="call-status" class="text-sm font-bold opacity-50 uppercase tracking-widest">Соединение</p>
+        </div>
+    </div>
+
+    <!-- Incoming Call Modal -->
+    <div id="incoming-modal" class="modal-overlay hidden">
+        <div class="modal-content text-center">
+            <div class="w-20 h-20 bg-black rounded-3xl mx-auto mb-6 flex items-center justify-center"><i data-lucide="phone-incoming" color="white" size="32"></i></div>
+            <h3 id="incoming-name" class="text-2xl font-black uppercase italic mb-2">Кто-то звонит</h3>
+            <p class="text-xs font-bold text-gray-400 uppercase mb-8">Входящий вызов</p>
+            <div class="flex gap-4">
+                <button onclick="declineCall()" class="flex-1 p-6 bg-gray-100 rounded-3xl text-xs font-black uppercase">Отклонить</button>
+                <button onclick="acceptCall()" class="flex-1 p-6 bg-black text-white rounded-3xl text-xs font-black uppercase">Принять</button>
+            </div>
+        </div>
+    </div>
+
+    <div id="nft-modal" class="modal-overlay hidden">
+        <div class="modal-content animate-in">
+            <div class="flex justify-between items-center mb-6">
+                <h3 class="text-xl font-black uppercase italic">Кому отправить NFT?</h3>
+                <button onclick="closeNftModal()" class="p-3 bg-gray-100 rounded-full"><i data-lucide="x" size="20"></i></button>
+            </div>
+            <div id="recipient-list" class="space-y-4"></div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-app.js";
+        import { getAuth, signInAnonymously, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-auth.js";
+        import { getFirestore, doc, setDoc, getDoc, collection, onSnapshot, addDoc, updateDoc, deleteDoc, arrayUnion } from "https://www.gstatic.com/firebasejs/11.0.1/firebase-firestore.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyAkgC4melkEcj0pDywonPG3aAeE3vACoF0",
+            authDomain: "hafland-c8dc3.firebaseapp.com",
+            projectId: "hafland-c8dc3",
+            storageBucket: "hafland-c8dc3.firebasestorage.app",
+            messagingSenderId: "163991622474",
+            appId: "1:163991622474:web:06a7357e295c9a98b327b3"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const auth = getAuth(app);
+        const db = getFirestore(app);
+        const APP_ID = "hafland_v10_calls_5min";
+
+        let pc; // RTCPeerConnection
+        let localStream;
+        let activeCallDoc = null;
+
+        window.state = {
+            user: null, profile: null, tab: 'chats', chatMode: null,
+            messages: [], users: [], statuses: [], terminal: [],
+            pendingNftImg: null, forceAuthScreen: false
+        };
+
+        onAuthStateChanged(auth, async (u) => {
+            if (u && !window.state.forceAuthScreen) {
+                window.state.user = u;
+                initListeners(u.uid);
+            } else {
+                renderAuth();
+            }
+        });
+
+        function initListeners(uid) {
+            onSnapshot(doc(db, 'artifacts', APP_ID, 'users', uid), (s) => {
+                if (s.exists()) { 
+                    window.state.profile = s.data(); 
+                    window.state.forceAuthScreen = false;
+                    render(); 
+                } else { renderAuth(); }
+            });
+            onSnapshot(collection(db, 'artifacts', APP_ID, 'users'), (s) => {
+                window.state.users = s.docs.map(d => d.data());
+                render();
+            });
+            onSnapshot(collection(db, 'artifacts', APP_ID, 'messages'), (s) => {
+                window.state.messages = s.docs.map(d => ({id: d.id, ...d.data()})).sort((a,b) => a.time - b.time);
+                render();
+            });
+            onSnapshot(collection(db, 'artifacts', APP_ID, 'statuses'), (s) => {
+                window.state.statuses = s.docs.map(d => ({id: d.id, ...d.data()})).sort((a,b) => b.time - a.time);
+                render();
+            });
+
+            // Call Listener
+            onSnapshot(collection(db, 'artifacts', APP_ID, 'calls'), (s) => {
+                s.docChanges().forEach(change => {
+                    const data = change.doc.data();
+                    if (change.type === 'added' && data.to === uid && data.status === 'dialing') {
+                        showIncomingCall(change.doc.id, data);
+                    }
+                    if (activeCallDoc && change.doc.id === activeCallDoc && data.status === 'ended') {
+                        cleanupCall();
+                    }
+                });
+            });
+        }
+
+        // --- CALL LOGIC ---
+        window.startCall = async (type) => {
+            const toUid = window.state.chatMode;
+            const toUser = window.state.users.find(u => u.uid === toUid);
+            
+            document.getElementById('call-user-name').innerText = toUser.username;
+            document.getElementById('call-screen').classList.remove('hidden');
+            
+            localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: type === 'video' });
+            document.getElementById('local-video').srcObject = localStream;
+
+            const callRef = await addDoc(collection(db, 'artifacts', APP_ID, 'calls'), {
+                from: window.state.user.uid,
+                fromName: window.state.profile.username,
+                to: toUid,
+                type: type,
+                status: 'dialing',
+                time: Date.now()
+            });
+            activeCallDoc = callRef.id;
+
+            setupPeer(type);
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            const offer = await pc.createOffer();
+            await pc.setLocalDescription(offer);
+
+            await updateDoc(doc(db, 'artifacts', APP_ID, 'calls', activeCallDoc), {
+                offer: { type: offer.type, sdp: offer.sdp }
+            });
+
+            onSnapshot(doc(db, 'artifacts', APP_ID, 'calls', activeCallDoc), async (s) => {
+                const data = s.data();
+                if (data?.answer && !pc.currentRemoteDescription) {
+                    await pc.setRemoteDescription(new RTCSessionDescription(data.answer));
+                    document.getElementById('call-status').innerText = 'В ЭФИРЕ';
+                }
+            });
+        };
+
+        function setupPeer(type) {
+            pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] });
+            pc.ontrack = (e) => {
+                document.getElementById('remote-video').srcObject = e.streams[0];
+                document.getElementById('call-info').classList.add('hidden');
+            };
+            pc.onicecandidate = (e) => {
+                if (e.candidate && activeCallDoc) {
+                    addDoc(collection(db, 'artifacts', APP_ID, 'calls', activeCallDoc, 'candidates'), e.candidate.toJSON());
+                }
+            };
+        }
+
+        function showIncomingCall(id, data) {
+            activeCallDoc = id;
+            document.getElementById('incoming-name').innerText = data.fromName;
+            document.getElementById('incoming-modal').classList.remove('hidden');
+        }
+
+        window.acceptCall = async () => {
+            document.getElementById('incoming-modal').classList.add('hidden');
+            document.getElementById('call-screen').classList.remove('hidden');
+            
+            const s = await getDoc(doc(db, 'artifacts', APP_ID, 'calls', activeCallDoc));
+            const data = s.data();
+            
+            localStream = await navigator.mediaDevices.getUserMedia({ audio: true, video: data.type === 'video' });
+            document.getElementById('local-video').srcObject = localStream;
+
+            setupPeer(data.type);
+            localStream.getTracks().forEach(track => pc.addTrack(track, localStream));
+
+            await pc.setRemoteDescription(new RTCSessionDescription(data.offer));
+            const answer = await pc.createAnswer();
+            await pc.setLocalDescription(answer);
+
+            await updateDoc(doc(db, 'artifacts', APP_ID, 'calls', activeCallDoc), {
+                answer: { type: answer.type, sdp: answer.sdp },
+                status: 'active'
+            });
+
+            onSnapshot(collection(db, 'artifacts', APP_ID, 'calls', activeCallDoc, 'candidates'), (s) => {
+                s.docChanges().forEach(change => {
+                    if (change.type === 'added') pc.addIceCandidate(new RTCIceCandidate(change.doc.data()));
+                });
+            });
+        }
+
+        window.declineCall = async () => {
+            await updateDoc(doc(db, 'artifacts', APP_ID, 'calls', activeCallDoc), { status: 'ended' });
+            cleanupCall();
+        };
+
+        window.endCall = async () => {
+            if (activeCallDoc) await updateDoc(doc(db, 'artifacts', APP_ID, 'calls', activeCallDoc), { status: 'ended' });
+            cleanupCall();
+        };
+
+        function cleanupCall() {
+            if (localStream) localStream.getTracks().forEach(t => t.stop());
+            if (pc) pc.close();
+            document.getElementById('call-screen').classList.add('hidden');
+            document.getElementById('incoming-modal').classList.add('hidden');
+            document.getElementById('call-info').classList.remove('hidden');
+            activeCallDoc = null;
+        }
+
+        // --- AUTH & FEED ---
+        window.handleAuth = async (mode, customNick, customPass) => {
+            const nick = (customNick || document.getElementById('a-nick')?.value || '').trim().toLowerCase();
+            const pass = (customPass || document.getElementById('a-pass')?.value || '').trim();
+            if(!nick || !pass) return;
+            const regRef = doc(db, 'artifacts', APP_ID, 'registry', nick);
+            try {
+                const regSnap = await getDoc(regRef);
+                if(mode === 'reg') {
+                    if(regSnap.exists()) return alert("Имя занято");
+                    await signOut(auth);
+                    const cred = await signInAnonymously(auth);
+                    const isAdmin = nick === 'hafa168';
+                    const profile = { uid: cred.user.uid, username: nick, pass: pass, stars: isAdmin ? 9999999 : 0, tag: isAdmin ? 'ADMIN' : 'USER', nfts: [] };
+                    await setDoc(regRef, { uid: cred.user.uid, pass });
+                    await setDoc(doc(db, 'artifacts', APP_ID, 'users', cred.user.uid), profile);
+                    updateSavedAccs(nick, pass, cred.user.uid);
+                    window.location.reload();
+                } else {
+                    if(!regSnap.exists() || regSnap.data().pass !== pass) return alert("Неверные данные");
+                    await signOut(auth);
+                    await signInAnonymously(auth);
+                    updateSavedAccs(nick, pass, regSnap.data().uid);
+                    window.location.reload(); 
+                }
+            } catch (e) { alert("Ошибка"); }
+        };
+
+        const updateSavedAccs = (nick, pass, uid) => {
+            let accs = JSON.parse(localStorage.getItem('h_multi_accs') || '[]');
+            const idx = accs.findIndex(a => a.nick === nick);
+            if(idx !== -1) accs[idx] = {nick, pass, uid}; else accs.push({nick, pass, uid});
+            localStorage.setItem('h_multi_accs', JSON.stringify(accs));
+        };
+
+        window.postStatus = async () => {
+            if(window.state.profile.tag !== 'PREMIUM' && window.state.profile.username !== 'hafa168') return alert("Нужен Premium!");
+            const f = document.createElement('input'); f.type = 'file'; f.accept = 'video/*';
+            f.onchange = (e) => {
+                const file = e.target.files[0];
+                const video = document.createElement('video');
+                video.preload = 'metadata';
+                video.onloadedmetadata = function() {
+                    window.URL.revokeObjectURL(video.src);
+                    if (video.duration > 300) return alert("Максимум 5 минут!");
+                    
+                    const r = new FileReader();
+                    r.onload = async () => {
+                        await addDoc(collection(db, 'artifacts', APP_ID, 'statuses'), { 
+                            sender: window.state.profile.username, video: r.result, time: Date.now() 
+                        });
+                        alert("Видео загружено!");
+                    };
+                    r.readAsDataURL(file);
+                };
+                video.src = URL.createObjectURL(file);
+            };
+            f.click();
+        };
+
+        window.deleteStatus = async (id) => { if(confirm("Удалить?")) await deleteDoc(doc(db, 'artifacts', APP_ID, 'statuses', id)); };
+        window.sendMsg = async () => {
+            const i = document.getElementById('msg-input');
+            if(!i?.value.trim() || !window.state.chatMode) return;
+            await addDoc(collection(db, 'artifacts', APP_ID, 'messages'), {
+                from: window.state.user.uid, to: window.state.chatMode, text: i.value,
+                sender: window.state.profile.username, tag: window.state.profile.tag,
+                time: Date.now(), isDeleted: false
+            });
+            i.value = '';
+        };
+
+        window.changeTab = (t) => { window.state.tab = t; window.state.chatMode = null; render(); };
+
+        function renderAuth() {
+            document.getElementById('app').innerHTML = `
+                <div class="h-full flex flex-col items-center justify-center p-8 bg-white overflow-y-auto">
+                    <h1 class="text-5xl font-black italic uppercase mb-12 tracking-tighter">Hafland</h1>
+                    <div class="w-full max-sm space-y-4">
+                        <input id="a-nick" type="text" class="w-full p-6 rounded-[2rem] border-2 border-gray-50 text-base font-bold text-center bg-gray-50/30" placeholder="ЛОГИН">
+                        <input id="a-pass" type="password" class="w-full p-6 rounded-[2rem] border-2 border-gray-50 text-base font-bold text-center bg-gray-50/30" placeholder="ПАРОЛЬ">
+                        <button onclick="handleAuth('login')" class="w-full p-6 border-2 border-black rounded-[2rem] text-sm font-black uppercase">Вход</button>
+                        <button onclick="handleAuth('reg')" class="w-full p-6 bg-black text-white rounded-[2rem] text-sm font-black uppercase">Создать</button>
+                    </div>
+                </div>`;
+            lucide.createIcons();
+        }
+
+        function render() {
+            const s = window.state; if(s.forceAuthScreen) { renderAuth(); return; } if(!s.profile) return;
+            const isAdmin = s.profile.username === 'hafa168';
+            const isPrem = s.profile.tag === 'PREMIUM' || isAdmin;
+            document.getElementById('app').innerHTML = `
+                <header class="pt-16 px-8 pb-6 flex justify-between items-end border-b border-gray-100 bg-white">
+                    <div>
+                        <h2 class="text-2xl font-black italic uppercase tracking-tighter">Hafland</h2>
+                        <p class="text-[9px] font-bold text-gray-400 uppercase tracking-widest mt-0.5">${s.chatMode ? 'Чат' : s.tab}</p>
+                    </div>
+                    <div class="flex items-center gap-2 px-4 py-2 rounded-full border border-gray-100">
+                        <span class="text-[11px] font-black">${s.profile.stars.toLocaleString()}</span>
+                        <i data-lucide="zap" size="10" class="fill-black"></i>
+                    </div>
+                </header>
+                <main class="content-scroll animate-in bg-white">${renderPage(isPrem, isAdmin)}</main>
+                <nav class="glass-nav">
+                    ${navItem('chats', 'message-square', 'Чаты')}
+                    ${navItem('feed', 'layers', 'Лента')}
+                    ${navItem('market', 'shopping-cart', 'Рынок')}
+                    ${navItem('profile', 'user', 'Проф')}
+                </nav>
+            `;
+            lucide.createIcons();
+            const box = document.getElementById('chat-box'); if(box) box.scrollTop = box.scrollHeight;
+        }
+
+        function navItem(id, icon, label) {
+            const active = window.state.tab === id;
+            return `<button onclick="changeTab('${id}')" class="flex-1"><i data-lucide="${icon}" size="24" class="${active ? 'text-black' : 'text-gray-300'}"></i><span class="text-[9px] font-black uppercase mt-1 tracking-widest ${active ? 'text-black' : 'text-gray-300'}">${label}</span></button>`;
+        }
+
+        function renderPage(isPrem, isAdmin) {
+            const s = window.state;
+            if(s.tab === 'chats') {
+                if(s.chatMode) {
+                    const toUser = s.users.find(u => u.uid === s.chatMode);
+                    const filtered = s.messages.filter(m => (m.from===s.user.uid && m.to===s.chatMode) || (m.from===s.chatMode && m.to===s.user.uid));
+                    return `<div class="h-full flex flex-col px-8">
+                        <div class="flex justify-between items-center py-4 border-b border-gray-50">
+                            <button onclick="window.state.chatMode=null;render()" class="text-[10px] font-black text-gray-400 uppercase flex items-center gap-2"><i data-lucide="arrow-left" size="12"></i> Назад</button>
+                            <div class="flex gap-4">
+                                <button onclick="startCall('audio')" class="p-3 bg-gray-50 rounded-2xl"><i data-lucide="phone" size="18"></i></button>
+                                <button onclick="startCall('video')" class="p-3 bg-black rounded-2xl"><i data-lucide="video" color="white" size="18"></i></button>
+                            </div>
+                        </div>
+                        <div id="chat-box" class="flex-1 overflow-y-auto space-y-4 py-6 no-scrollbar">
+                            ${filtered.map(m => `
+                                <div class="flex ${m.from === s.user.uid ? 'justify-end' : 'justify-start'}">
+                                    <div class="max-w-[85%]">
+                                        <div class="${m.from === s.user.uid ? 'msg-me' : 'msg-them'} p-5 text-[14px] font-medium shadow-sm">${m.text}</div>
+                                        <p class="text-[8px] font-black text-gray-400 uppercase mt-2 px-1 tracking-tighter">${m.sender}</p>
+                                    </div>
+                                </div>`).join('')}
+                        </div>
+                        <div class="py-6 flex gap-3"><input id="msg-input" class="flex-1 border-2 border-gray-50 p-5 rounded-[1.5rem] text-sm" placeholder="Сообщение..." onkeypress="if(event.key==='Enter') sendMsg()"><button onclick="sendMsg()" class="btn-black w-14 h-14 rounded-[1.5rem] flex items-center justify-center"><i data-lucide="send" size="20"></i></button></div>
+                    </div>`;
+                }
+                return `<div class="p-8 space-y-4">
+                    ${s.users.filter(u=>u.uid!==s.user.uid).map(u => `<button onclick="window.state.chatMode='${u.uid}';render()" class="w-full flex items-center gap-5 p-6 rounded-[2rem] border-2 border-gray-50 bg-white"><div class="w-14 h-14 bg-black rounded-2xl flex items-center justify-center font-black text-white text-xl uppercase">${u.username[0]}</div><div class="text-left flex-1"><div class="text-sm font-black uppercase tracking-tight">${u.username}</div><div class="text-[9px] text-gray-400 font-bold uppercase mt-0.5">${u.tag}</div></div><i data-lucide="chevron-right" size="18" class="text-gray-200"></i></button>`).join('')}
+                </div>`;
+            }
+            if(s.tab === 'feed') {
+                return `<div class="p-8">
+                    <button onclick="postStatus()" class="w-full p-8 mb-10 border-2 border-dashed border-gray-100 rounded-[2.5rem] text-xs font-black uppercase text-gray-300">+ Загрузить (до 5 мин)</button>
+                    ${s.statuses.map(st => `
+                        <div class="mb-12 relative">
+                            <div class="flex justify-between items-center mb-4 px-2">
+                                <p class="text-[11px] font-black uppercase italic tracking-wider">${st.sender}</p>
+                                ${(st.sender === s.profile.username || isAdmin) ? `<button onclick="deleteStatus('${st.id}')" class="p-3 text-red-500 bg-red-50 rounded-xl"><i data-lucide="trash-2" size="16"></i></button>` : ''}
+                            </div>
+                            <video src="${st.video}" class="status-video shadow-2xl" controls></video>
+                        </div>`).join('')}
+                </div>`;
+            }
+            if(s.tab === 'profile') {
+                const multi = JSON.parse(localStorage.getItem('h_multi_accs') || '[]');
+                return `<div class="p-8 flex flex-col items-center">
+                    <div class="w-28 h-28 rounded-[3rem] border-4 border-gray-50 flex items-center justify-center text-4xl font-black text-black mb-8 uppercase bg-gray-50/50">${s.profile.username[0]}</div>
+                    <h2 class="text-3xl font-black italic uppercase text-black tracking-tighter">${s.profile.username}</h2>
+                    <p class="text-[11px] font-black text-gray-300 uppercase mt-2 tracking-[0.2em]">${s.profile.tag}</p>
+                    <div class="w-full mt-12 space-y-6">
+                        <div class="flex justify-between items-center px-4">
+                            <p class="text-[11px] font-black text-gray-300 uppercase tracking-widest">Аккаунты</p>
+                            <button onclick="window.state.forceAuthScreen=true; render();" class="text-[11px] font-black text-black uppercase underline decoration-2 underline-offset-4">Добавить</button>
+                        </div>
+                        <div class="space-y-3">
+                            ${multi.map(a => `<div onclick="handleAuth('login', '${a.nick}', '${a.pass}')" class="p-6 rounded-[2rem] border-2 ${a.nick===s.profile.username ? 'border-black bg-black text-white' : 'border-gray-50 bg-white'} flex justify-between items-center transition-all cursor-pointer"><span class="text-sm font-black uppercase italic">${a.nick}</span>${a.nick===s.profile.username ? '<i data-lucide="check" size="20"></i>' : ''}</div>`).join('')}
+                        </div>
+                    </div>
+                </div>`;
+            }
+            return '';
+        }
+    </script>
+</body>
+</html>
+
+
